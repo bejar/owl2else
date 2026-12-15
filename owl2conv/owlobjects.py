@@ -15,33 +15,114 @@ owlobjects
 
 :Date:  08/05/2020
 """
+import re
+
 from rdflib import RDFS, RDF, OWL, XSD, URIRef, Literal, BNode
 
 __author__ = 'bejar'
 
 datatypes = {XSD.string: 'STRING',
+             XSD.normalizedString: 'STRING',
+             XSD.token: 'STRING',
+             XSD.language: 'STRING',
+             XSD.anyURI: 'STRING',
+             XSD.hexBinary: 'STRING',
+             XSD.base64Binary: 'STRING',
+             XSD.dateTime: 'STRING',
+             XSD.date: 'STRING',
+             XSD.time: 'STRING',
+             XSD.duration: 'STRING',
+             XSD.gYear: 'STRING',
+             XSD.gYearMonth: 'STRING',
+             XSD.gMonth: 'STRING',
+             XSD.gMonthDay: 'STRING',
+             XSD.gDay: 'STRING',
+             XSD.boolean: 'SYMBOL',
              XSD.integer: 'INTEGER',
              XSD.int: 'INTEGER',
+             XSD.long: 'INTEGER',
+             XSD.short: 'INTEGER',
+             XSD.byte: 'INTEGER',
+             XSD.nonNegativeInteger: 'INTEGER',
+             XSD.positiveInteger: 'INTEGER',
+             XSD.nonPositiveInteger: 'INTEGER',
+             XSD.negativeInteger: 'INTEGER',
+             XSD.unsignedLong: 'INTEGER',
+             XSD.unsignedInt: 'INTEGER',
+             XSD.unsignedShort: 'INTEGER',
+             XSD.unsignedByte: 'INTEGER',
              XSD.float: 'FLOAT',
              XSD.decimal: 'FLOAT',
              XSD.double: 'FLOAT'}
 
 def chop(uriref):
-    if '#' in uriref:
-        return uriref.toPython().split("#")[-1]
-    elif '/' in uriref:
-        return uriref.toPython().split("/")[-1]
-    else:
+    if not isinstance(uriref, str):
         return uriref
+    value = uriref.rstrip('#/')
+    if '#' in value:
+        return value.rsplit('#', 1)[-1]
+    if '/' in value:
+        return value.rsplit('/', 1)[-1]
+    return value
+
 
 def get_label(uri, graph):
-    label = None
-    name = graph.objects(uri, RDFS.label)
-    for n in name:
-            label = n   
+    label = graph.value(uri, RDFS.label)
     if label is None:
         label = chop(uri)
     return label
+
+
+def clips_string(value):
+    """
+    Escapes a value so it can be embedded in a CLIPS string
+    """
+    return str(value).replace('\\', '\\\\').replace('"', '\\"').replace('\n', ' ')
+
+
+def clips_symbol(value):
+    """
+    Builds a valid CLIPS symbol from a name
+    """
+    return re.sub(r'[^A-Za-z0-9_.-]', '_', str(value))
+
+
+def clips_comment(value):
+    """
+    Builds a single line CLIPS comment
+    """
+    return ' '.join(str(value).split())
+
+
+def graphviz_record(value):
+    """
+    Escapes a value so it can be embedded in a graphviz record label
+    """
+    return (str(value).replace('\\', '\\\\')
+            .replace('{', '\\{').replace('}', '\\}')
+            .replace('|', '\\|').replace('<', '\\<').replace('>', '\\>'))
+
+
+def assign_symbols(objects, labels=False, sanitizer=clips_symbol):
+    """
+    Assigns a unique symbol to each object. Objects sharing the same
+    URI share the same symbol; objects with the same name get a numeric suffix.
+    """
+    by_uri = {obj.uriref: obj for obj in objects}
+    symbols = {}
+    used = set()
+    for uri in sorted(by_uri, key=str):
+        base = sanitizer(by_uri[uri].get_name(labels))
+        symbol = base
+        i = 2
+        while symbol in used:
+            symbol = f'{base}_{i}'
+            i += 1
+        used.add(symbol)
+        symbols[uri] = symbol
+    for obj in objects:
+        obj.symbol = symbols[obj.uriref]
+    return symbols
 
 class owlobject:
     def __init__(self, uriref):
@@ -49,7 +130,8 @@ class owlobject:
         Initialize the class
         """
         self.uriref = uriref
-        self.name = self.chop(uriref)
+        self.name = chop(uriref)
+        self.symbol = None
         self.attributes = {RDFS.comment: '', RDFS.label: ''}
 
     def get_attributes_from_graph(self, graph):
@@ -57,13 +139,16 @@ class owlobject:
             v = graph.value(self.uriref, predicate)
             self.attributes[predicate] = v if v is not None else ''
 
-    def chop(self, uriref):
-        if '#' in uriref:
-            return uriref.toPython().split("#")[-1]
-        elif '/' in uriref:
-            return uriref.toPython().split("/")[-1]
-        else:
-            return uriref
+    def get_name(self, labels=False):
+        """
+        Returns the label of the object if requested and available,
+        otherwise its local name
+        """
+        if labels:
+            label = self.attributes.get(RDFS.label)
+            if label:
+                return label
+        return self.name
 
 
 class owlclass(owlobject):
@@ -77,7 +162,7 @@ class owlclass(owlobject):
         """
         super(owlclass, self).__init__(uriref)
         self.properties = {}
-        self.parent = None
+        self.parents = []
 
     def get_properties_from_graph(self, graph):
         # Get all properties that have this class as domain
@@ -86,105 +171,78 @@ class owlclass(owlobject):
         for p in props:
             pr = owlprop(p)
             pr.get_attributes_from_graph(graph)
-            pr.get_functional(graph)
+            pr.get_functional()
             pr.adjust_range(graph)
-            self.properties[pr.name] = pr
+            self.properties[pr.uriref] = pr
         
         # Properties that are in the union of a domain
         props = graph.subject_objects(RDFS.domain)
         for s, o in props:
-            if type(o) == BNode:
-                d = graph.objects(o, OWL.unionOf)
-                if d is not None:
-                    uof = self._get_union(next(d), graph)
-                    if len(uof) != 0:
-                        if self.uriref in uof:
-                            pr = owlprop(s)
-                            if pr.name not in self.properties:
-                                pr.get_attributes_from_graph(graph)
-                                pr.get_functional(graph)
-                                self.properties[pr.name] = pr
+            if isinstance(o, BNode):
+                union = graph.value(o, OWL.unionOf)
+                if union is not None:
+                    uof = self._get_union(union, graph)
+                    if self.uriref in uof:
+                        pr = owlprop(s)
+                        if pr.uriref not in self.properties:
+                            pr.get_attributes_from_graph(graph)
+                            pr.get_functional()
+                            pr.adjust_range(graph)
+                            self.properties[pr.uriref] = pr
 
     def _get_union(self, uri, graph):
         """
-        Get elements that compose a unionGf
-        Follow the links of the list
+        Get elements that compose a union
         :param graph:
         :return:
         """
-        dom = []
-        rest = uri
-        while rest != RDF.nil:
-            first = [v for v in graph.objects(rest, RDF.first)][0]
-            dom.append(first)
-            rest = [v for v in graph.objects(rest, RDF.rest)][0]
-        return dom
+        return list(graph.items(uri))
 
     def __repr__(self):
         s = f'N= {self.name} '
         for a in self.attributes:
-            s += f'{self.chop(a)} = {self.attributes[a]}'
+            s += f'{chop(a)} = {self.attributes[a]}'
 
-        for p in self.properties:
-            s += f'\n PR= {p.__repr__()} '
+        for prop in self.properties.values():
+            s += f'\n PR= {prop.__repr__()} '
 
         return s
 
     def node_text(self, labels):
-        if RDFS.label in self.attributes and labels:
-            name = self.attributes[RDFS.label]
-            if name  == '':
-                name = self.name
-        else:
-            name = self.name    
+        name = self.get_name(labels)
 
-        nlabel =  f' <l> {name}'
-        lp = len(self.properties)
-        props = ''
+        nlabel = f' <l> {graphviz_record(name)}'
+        fields = []
         links = []
-        prope = False
-        for i, p in enumerate(self.properties):
-            
-            prop = self.properties[p].node_text(labels)
-            if 'link' in prop: 
-                links.append((prop['name'], prop['link']))
+        for prop in sorted(self.properties.values(), key=lambda p: str(p.uriref)):
+            text = prop.node_text(labels)
+            if 'link' in text:
+                links.append((text['name'], text['link']))
             else:
-                prope = True
-                props += '{ '+ prop['name'] + ' |' + prop['type'] +'}'
-                if i<lp-1:
-                    props += '|'
-        if prope:
-            nlabel += ' | ' + props
-        return name, nlabel, links       
+                fields.append('{ ' + graphviz_record(text['name']) + ' |' +
+                              graphviz_record(text['type']) + '}')
+        if fields:
+            nlabel += ' | ' + '|'.join(fields)
+        return self.uriref, nlabel, links
 
     def toCLIPS(self, labels):
         """
         Generates a representation of the class using COOL CLIPS language
         :return:
         """
-        if RDFS.label in self.attributes and labels:
-            name = self.attributes[RDFS.label]
-            if name  == '':
-                name = self.name
-        else:
-            name = self.name   
-        name = name.replace(' ', '_')
-        comment = self.attributes[RDFS.comment].strip("\n").strip(" ").strip("\n")
+        name = self.symbol or clips_symbol(self.get_name(labels))
+        comment = clips_string(self.attributes[RDFS.comment]).strip()
         s = f'(defclass {name} "{comment}"\n' if comment != '' else f'(defclass {name}\n'
-        if self.parent is None:
+        if not self.parents:
             s += '    (is-a USER)\n'
         else:
-            if  RDFS.label in self.parent.attributes  and labels:
-                pname = self.parent.attributes[RDFS.label]
-                if pname  == '':
-                    pname = self.parent.name
-            else:
-                pname = self.parent.name
-            pname = pname.replace(' ', '_')
-            s += f'    (is-a {pname})\n'
+            pnames = ' '.join(
+                p.symbol or clips_symbol(p.get_name(labels))
+                for p in sorted(self.parents, key=lambda p: str(p.uriref)))
+            s += f'    (is-a {pnames})\n'
         s += '    (role concrete)\n    (pattern-match reactive)\n'
-        for p in self.properties:
-            s += '    ' + self.properties[p].toCLIPS(labels)
+        for prop in sorted(self.properties.values(), key=lambda p: str(p.uriref)):
+            s += '    ' + prop.toCLIPS(labels)
 
         s += ')\n'
         return s
@@ -201,69 +259,70 @@ class owlprop(owlobject):
         Initialize the class
         """
         super(owlprop, self).__init__(uriref)
-        self.attributes[RDF.type] = ''
         self.attributes[RDFS.range] = ''
+        self.types = set()
 
-    def get_functional(self, graph):
+    def get_attributes_from_graph(self, graph):
+        super(owlprop, self).get_attributes_from_graph(graph)
+        self.types = set(graph.objects(self.uriref, RDF.type))
+
+    def get_functional(self):
         """
         Checks if the property is defined as functional (cardinality 1)
-        :param graph:
         :return:
         """
-        self.functional = (self.uriref, RDF.type, OWL.FunctionalProperty) in graph
+        self.functional = OWL.FunctionalProperty in self.types
+
+    def is_datatype(self):
+        """
+        Checks if the property is a datatype property
+        :return:
+        """
+        if OWL.DatatypeProperty in self.types:
+            return True
+        range_ = self.attributes.get(RDFS.range)
+        return isinstance(range_, URIRef) and str(range_).startswith(str(XSD))
 
     def adjust_range(self, graph):
-        if self.attributes[RDF.type] not in [OWL.DatatypeProperty, OWL.FunctionalProperty]:
-            ranges = graph.objects(self.uriref, RDFS.range)
-            lranges = []
-            for r in ranges:
-                lab = graph.value(r, RDFS.label)
-                if lab is not None:
-                    lranges.append(self.chop(lab))
-                else:
-                    lranges.append(self.chop(r))
+        if not self.is_datatype():
+            self.attributes[RDFS.range] = sorted(graph.objects(self.uriref, RDFS.range), key=str)
 
-            self.attributes[RDFS.range] = lranges
+    def datatype_name(self):
+        """
+        Returns the CLIPS type corresponding to the range of the property
+        """
+        range_ = self.attributes.get(RDFS.range)
+        if isinstance(range_, list):
+            return 'SYMBOL'
+        return datatypes.get(range_, 'SYMBOL')
 
     def __repr__(self):
         s = f'N= {self.name} '
-        for a in self.attributes:
-            s += f'{self.chop(a)} = {self.chop(self.attributes[a])} '
+        for a, value in self.attributes.items():
+            s += f'{chop(a)} = {value} '
+        s += f'types = {[chop(t) for t in self.types]} '
         return s
 
     def node_text(self, labels):
         text = {}
-        if RDFS.label in self.attributes and labels:
-            text['name'] = self.attributes[RDFS.label].replace(' ', '_')
-        else:
-            text['name'] = self.name.replace(' ', '_')
-           
-        if self.attributes[RDF.type] in [OWL.DatatypeProperty, OWL.FunctionalProperty]:
-            if self.attributes[RDFS.range] in datatypes:
-                text['type'] = datatypes[self.attributes[RDFS.range]]
-            else:
-                text['type'] = 'SYMBOL'
+        text['name'] = str(self.get_name(labels)).replace(' ', '_')
+
+        if self.is_datatype():
+            text['type'] = self.datatype_name()
         else:
             text['link'] = self.attributes[RDFS.range]
-        
+
         return text
 
     def toCLIPS(self, labels=False):
-        comment = self.attributes[RDFS.comment].strip("\n").strip(" ").strip("\n")
-        if RDFS.label in self.attributes and labels:
-            name = self.attributes[RDFS.label]
-        else:
-            name = self.name
-        name = name.replace(' ', '_')
+        comment = clips_comment(self.attributes[RDFS.comment])
+        name = self.symbol or clips_symbol(self.get_name(labels))
         if self.functional:
             s = f'(slot {name}'
         else:
             s = f'(multislot {name}'
-        if self.attributes[RDF.type] in [OWL.DatatypeProperty, OWL.FunctionalProperty]:
-            if self.attributes[RDFS.range] in datatypes:
-                s += f'\n        (type {datatypes[self.attributes[RDFS.range]]})'
-            else:
-                s += '\n        (type SYMBOL)'
+        if self.is_datatype():
+            s += f'\n        (type {self.datatype_name()})'
         else:
             s += '\n        (type INSTANCE)'
         s+= '\n        (create-accessor read-write)'
@@ -288,77 +347,67 @@ class owlinstance(owlobject):
         :param cdict:
         :return:
         """
-        iclass = graph.objects(self.uriref, RDF.type)
-
-        # Selects the class for the instance skipping OWL.NamedIndividual
-        curi = None
-        for c in iclass:
-            if c != OWL.NamedIndividual:
-                self.iclass = self.chop(c)
-                curi = c
-
-        if curi is None:
+        types = [c for c in graph.objects(self.uriref, RDF.type)
+                 if c != OWL.NamedIndividual]
+        if not types:
             raise NameError(f'Instance {self.name} has no class!!!')
-        iclass_name = graph.objects(curi, RDFS.label)
 
-        for n in iclass_name:
-            self.iclass_label = n.replace(' ', '_') 
-        if self.iclass_label is None:
-            self.iclass_label = self.chop(curi)
+        # Prefers a class that is part of the ontology hierarchy
+        curi = next((c for c in types if c in cdict), types[0])
+        jclass = cdict.get(curi)
+        if jclass is None:
+            raise NameError(f'Instance {self.name} has unknown class {chop(curi)}')
 
-        # If individual has no class something is wrong
-        if self.iclass is None:
-            raise NameError(f"Instance [{self.name}] is not assigned to a class")
+        self.iclass = curi
+        self.iclass_label = jclass.symbol or clips_symbol(jclass.get_name())
 
-        jclass = cdict[self.iclass]
-        lclasses = [jclass]
-        while jclass.parent is not None:
-            lclasses.append(jclass.parent)
-            jclass = jclass.parent
+        lclasses = []
+        pending = [jclass]
+        seen = set()
+        while pending:
+            c = pending.pop(0)
+            if c.uriref in seen:
+                continue
+            seen.add(c.uriref)
+            lclasses.append(c)
+            pending.extend(sorted(c.parents, key=lambda p: str(p.uriref)))
 
         for jclass in lclasses:
-            for p in jclass.properties:
-                prop = jclass.properties[p]
-                val = [v for v in graph.objects(self.uriref, prop.uriref)]
-                if len(val) > 0:
-                    label = get_label(prop.uriref, graph)
-                    if label is None:
-                        label = self.chop(prop.uriref)
-                    self.properties[prop.name] = (val, prop.attributes[RDFS.range], label.replace(' ', '_'))
+            for prop in jclass.properties.values():
+                val = sorted(graph.objects(self.uriref, prop.uriref), key=str)
+                if val:
+                    self.properties[prop.uriref] = (val,
+                                                   prop.attributes[RDFS.range],
+                                                   prop.symbol or clips_symbol(prop.get_name()))
 
-    def toCLIPS(self, graph, labels=False):
+    def toCLIPS(self, graph, labels=False, symbols=None):
         """
         Generate the CLIPS representation for an instace
         :return:
         """
         level = '    '
-        comment = self.attributes[RDFS.comment].strip("\n").strip(" ").strip("\n")
-        if RDFS.label in self.attributes and labels:
-            name = self.attributes[RDFS.label]
-        else:
-            name = self.name  
-        name = name.replace(' ', '_') 
+        symbols = symbols or {}
+        comment = clips_comment(self.attributes[RDFS.comment])
+        name = self.symbol or clips_symbol(self.get_name(labels))
         s = f"([{name}] of {self.iclass_label}"
         pr = '\n'
-        for p in self.properties:
-            lval = self.properties[p][0]
-            if self.properties[p][0] is not None:
-                pr += f'{level}{level} ({self.properties[p][2]} '
-            else:
-                pr += f'{level}{level} ({p} '
-            for val in lval:
+        for uri in sorted(self.properties, key=str):
+            values, _, slot = self.properties[uri]
+            rendered = ''
+            for val in values:
                 if isinstance(val, URIRef):
-                    iname = get_label(val, graph)
-                    if iname is not None:
-                        pr += f" [{iname.replace(' ', '_') }]"
+                    iname = symbols.get(val) or clips_symbol(get_label(val, graph))
+                    rendered += f' [{iname}]'
+                elif isinstance(val, Literal):
+                    dtype = datatypes.get(val.datatype)
+                    if dtype in ['INTEGER', 'FLOAT']:
+                        rendered += f' {val}'
+                    elif dtype == 'SYMBOL':
+                        rendered += f' {clips_symbol(val)}'
                     else:
-                        pr += f' [{self.chop(val)}]'
-                if isinstance(val, Literal):
-                    if val.datatype in [XSD.integer, XSD.int, XSD.float, XSD.double, XSD.decimal]:
-                        pr += f' {val}'
-                    else:
-                        pr += f' "{val}"'
-            pr += ')\n'
+                        rendered += f' "{clips_string(val)}"'
+            if rendered:
+                pr += f'{level}{level} ({slot}{rendered})\n'
 
-        return f'{level};;; {comment}\n    ' + s + pr + f'{level})\n' if (
-                    comment != '') else level + s + pr + f'{level})\n'
+        body = level + s + pr + f'{level})\n'
+        return f'{level};;; {comment}\n' + body if comment != '' else body

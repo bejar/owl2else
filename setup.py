@@ -22,7 +22,7 @@ with open("README.md", "r") as fh:
     long_description = fh.read()
 
 setuptools.setup(
-    name="owl2else", # Replace with your own username
+    name="owl2else",
     version="0.9.5",
     author="Javier Bejar",
     author_email="bejar@cs.upc.edu",
@@ -30,10 +30,17 @@ setuptools.setup(
     long_description=long_description,
     long_description_content_type="text/markdown",
     url="https://github.com/bejar/owl2else",
-    packages=['owl2conv'],
-    scripts=['bin/owl2clips', 'bin/owl2rdflib', 'bin/owl2plot', 
-             'bin/owl2clips.bat', 'bin/owl2rdflib.bat', 'bin/owl2plot.bat'],
-    install_requires=['rdflib', 'matplotlib', 'graphviz'],
+    packages=setuptools.find_packages(),
+    entry_points={
+        'console_scripts': [
+            'owl2clips = owl2conv.cli.owl2clips:main',
+            'owl2plot = owl2conv.cli.owl2plot:main',
+            'owl2rdflib = owl2conv.cli.owl2rdflib:main',
+            'owl2mermaid = owl2conv.cli.owl2mermaid:main',
+        ],
+    },
+    install_requires=['rdflib', 'graphviz'],
+    extras_require={'mermaid': ['mermaidx']},
     classifiers=[
         "Programming Language :: Python :: 3",
         "License :: OSI Approved :: MIT License",

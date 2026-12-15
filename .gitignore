@@ -185,3 +185,14 @@ cython_debug/
 *.ttl 
 *.owl 
 
+.sonar_lock
+report-task.txt
+.scannerwork
+
+*.aux
+*.out
+*.synctex.gz
+*.log
+*.toc
+owl2else.pdf
+
