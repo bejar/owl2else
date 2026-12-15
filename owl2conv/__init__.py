@@ -16,4 +16,5 @@ __init__.py
 :Date:  10/08/2020
 """
 
+__version__ = '0.9.6'
 __author__ = 'bejar'
