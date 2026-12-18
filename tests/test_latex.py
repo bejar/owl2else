@@ -4,8 +4,10 @@ from pathlib import Path
 import pytest
 from rdflib import Graph, URIRef
 
+from owl2conv import document
 from owl2conv.cli import owl2latex as latex
 from owl2conv.hierarchy import build_hierarchy
+from owl2conv.mermaid import mermaid_symbol
 from owl2conv.owlobjects import assign_symbols
 
 
@@ -65,7 +67,7 @@ def test_applicable_data_properties():
     classes, _, _ = build_hierarchy(ontology(MI))
     dog = classes[URIRef('http://example.org/mi#Dog')]
 
-    data = latex.applicable_data_properties(dog)
+    data = document.applicable_data_properties(dog)
 
     assert [str(p.uriref) for p, _ in data] == [
         'http://example.org/mi#hasAge',
@@ -75,17 +77,17 @@ def test_applicable_data_properties():
         'http://example.org/mi#Mammal',
         'http://example.org/mi#Pet',
     }
-    assert latex.applicable_data_properties(dog, direct_only=True) == []
+    assert document.applicable_data_properties(dog, direct_only=True) == []
 
 
 def test_class_diagram_contains_data_properties():
     classes, _, _ = build_hierarchy(ontology(MI))
     dog = classes[URIRef('http://example.org/mi#Dog')]
-    data = latex.applicable_data_properties(dog)
+    data = document.applicable_data_properties(dog)
 
-    assign_symbols([dog], sanitizer=latex.mermaid_symbol)
-    assign_symbols([p for p, _ in data], sanitizer=latex.mermaid_symbol)
-    source = latex.class_diagram(dog, data, False)
+    assign_symbols([dog], sanitizer=mermaid_symbol)
+    assign_symbols([p for p, _ in data], sanitizer=mermaid_symbol)
+    source = document.class_diagram(dog, data, False)
 
     assert '+INTEGER hasAge' in source
     assert '+STRING hasName' in source
@@ -113,6 +115,25 @@ def test_main_generates_document(tmp_path, monkeypatch):
     assert 'hasName' in text
     assert (tmp_path / 'mi.doc_figures' / 'hierarchy.pdf').exists()
     assert len(rendered) == 5  # hierarchy + four classes
+
+
+def test_figures_fit_page(tmp_path, monkeypatch):
+    fake_renderer(monkeypatch)
+    src = tmp_path / 'mi.ttl'
+    src.write_text(MI)
+
+    latex.main(['--input', str(src), '--format', 'turtle',
+                '--output', str(tmp_path / 'mi.tex')])
+
+    text = (tmp_path / 'mi.tex').read_text()
+    assert (r'\includegraphics[width=1.0\linewidth,height=0.8\textheight,keepaspectratio]'
+            in text)
+    assert (r'\includegraphics[width=0.9\linewidth,height=0.65\textheight,keepaspectratio]'
+            in text)
+    assert r'\begin{figure}[p]' in text
+    assert r'\begin{figure}[htbp]' in text
+    assert r'\begin{figure}[H]' not in text
+    assert r'\usepackage{float}' not in text
 
 
 def test_topclass_filters_classes(tmp_path, monkeypatch):

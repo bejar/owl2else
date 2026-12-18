@@ -48,12 +48,13 @@ def mermaid_label(value):
             .replace('\n', ' '))
 
 
-def render_mermaid(source, output):
+def render_mermaid(source, output, **options):
     """
     Renders a Mermaid file using the mermaidx library
 
     :param source:
     :param output:
+    :param options: extra options passed to the mermaidx save method
     :return:
     """
     try:
@@ -63,4 +64,4 @@ def render_mermaid(source, output):
                          '(install it with "pip install .[mermaid]")') from None
 
     diagram = mermaidx.render(Path(source).read_text())
-    diagram.save(str(output))
+    diagram.save(str(output), **options)

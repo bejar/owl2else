@@ -21,22 +21,12 @@ import subprocess
 import time
 from pathlib import Path
 
-from rdflib import BNode, Graph, OWL, RDF, RDFS, URIRef
+from rdflib import Graph, RDFS
 
-from owl2conv.hierarchy import build_hierarchy, selected_classes
-from owl2conv.mermaid import mermaid_label, mermaid_symbol, render_mermaid
-from owl2conv.owlobjects import assign_symbols, chop, owlprop
+from owl2conv.document import (build_document, property_characteristics,
+                               range_names, term_list)
+from owl2conv.mermaid import render_mermaid
 
-
-CHARACTERISTICS = [
-    (OWL.FunctionalProperty, 'functional'),
-    (OWL.InverseFunctionalProperty, 'inverse functional'),
-    (OWL.TransitiveProperty, 'transitive'),
-    (OWL.SymmetricProperty, 'symmetric'),
-    (OWL.AsymmetricProperty, 'asymmetric'),
-    (OWL.ReflexiveProperty, 'reflexive'),
-    (OWL.IrreflexiveProperty, 'irreflexive'),
-]
 
 LATEX_ESCAPES = {
     '\\': r'\textbackslash{}',
@@ -73,180 +63,6 @@ def latex_url(uri):
     return r'\url{' + value + '}'
 
 
-def display_name(term, classes, labels):
-    """
-    Returns the display name of a class-like term
-
-    :param term:
-    :param classes:
-    :param labels:
-    :return:
-    """
-    if isinstance(term, URIRef) and term in classes:
-        return str(classes[term].get_name(labels))
-    return str(chop(term))
-
-
-def term_text(term, graph, classes, labels):
-    """
-    Renders a domain/range term, expanding unions of classes
-
-    :param term:
-    :param graph:
-    :param classes:
-    :param labels:
-    :return:
-    """
-    if isinstance(term, BNode):
-        union = graph.value(term, OWL.unionOf)
-        if union is not None:
-            members = ', '.join(term_text(t, graph, classes, labels)
-                               for t in graph.items(union))
-            return f'union of {members}'
-        return 'anonymous'
-    return latex_escape(display_name(term, classes, labels))
-
-
-def term_list(graph, subject, predicate, classes, labels):
-    """
-    Renders all the objects of a subject/predicate pair
-
-    :param graph:
-    :param subject:
-    :param predicate:
-    :param classes:
-    :param labels:
-    :return:
-    """
-    terms = sorted(graph.objects(subject, predicate), key=str)
-    return ', '.join(term_text(t, graph, classes, labels) for t in terms) or '---'
-
-
-def range_names(prop, classes, labels):
-    """
-    Returns the display names of the range of a property
-
-    :param prop:
-    :param classes:
-    :param labels:
-    :return:
-    """
-    ranges = prop.attributes.get(RDFS.range, [])
-    if not isinstance(ranges, (list, tuple, set)):
-        ranges = [ranges]
-    return ', '.join(latex_escape(display_name(r, classes, labels))
-                     for r in ranges if r) or '---'
-
-
-def property_characteristics(prop):
-    """
-    Returns the OWL characteristics of a property
-
-    :param prop:
-    :return:
-    """
-    names = [name for term, name in CHARACTERISTICS if term in prop.types]
-    return ', '.join(names) or '---'
-
-
-def applicable_data_properties(node, direct_only=False):
-    """
-    Returns the data properties that apply to a class, with the class that
-    declares each one. Inherited properties are included unless direct_only.
-    """
-    if direct_only:
-        return [(p, node) for p in
-                sorted(node.properties.values(), key=lambda p: str(p.uriref))
-                if p.is_datatype()]
-
-    found = {}
-    pending = [node]
-    seen = set()
-    while pending:
-        c = pending.pop(0)
-        if c.uriref in seen:
-            continue
-        seen.add(c.uriref)
-        for prop in sorted(c.properties.values(), key=lambda p: str(p.uriref)):
-            if prop.is_datatype() and prop.uriref not in found:
-                found[prop.uriref] = (prop, c)
-        pending.extend(sorted(c.parents, key=lambda p: str(p.uriref)))
-    return sorted(found.values(), key=lambda item: str(item[0].uriref))
-
-
-def collect_properties(graph, rdf_type):
-    """
-    Collects all the properties of a given OWL type
-
-    :param graph:
-    :param rdf_type:
-    :return:
-    """
-    props = {}
-    for uri in graph.subjects(RDF.type, rdf_type):
-        if isinstance(uri, URIRef):
-            prop = owlprop(uri)
-            prop.get_attributes_from_graph(graph)
-            prop.get_functional()
-            props[uri] = prop
-    return props
-
-
-def filter_properties(props, selected, graph):
-    """
-    Keeps the properties attached to the selected classes (or without domain)
-    """
-    allowed = {uri for c in selected for uri in c.properties}
-    return {uri: p for uri, p in props.items()
-            if uri in allowed or not list(graph.objects(uri, RDFS.domain))}
-
-
-def hierarchy_diagram(selected_order, children, labels, symbols):
-    """
-    Builds the Mermaid diagram of the class hierarchy
-
-    :param selected_order:
-    :param children:
-    :param labels:
-    :param symbols:
-    :return:
-    """
-    lines = ['classDiagram', '    direction LR']
-    for c in selected_order:
-        lines.append(f'    class {c.symbol}["{mermaid_label(c.get_name(labels))}"]')
-
-    selected = {c.uriref for c in selected_order}
-    for parent_uri in sorted(children, key=str):
-        if parent_uri not in selected:
-            continue
-        for child_uri in sorted(children[parent_uri], key=str):
-            if child_uri in selected:
-                lines.append(f'    {symbols[parent_uri]} <|-- {symbols[child_uri]}')
-
-    return '\n'.join(lines) + '\n'
-
-
-def class_diagram(node, data_props, labels):
-    """
-    Builds the Mermaid class diagram of a class and its data properties
-
-    :param node:
-    :param data_props:
-    :param labels:
-    :return:
-    """
-    label = mermaid_label(node.get_name(labels))
-    lines = ['classDiagram']
-    if data_props:
-        lines.append(f'    class {node.symbol}["{label}"] {{')
-        for prop, _ in data_props:
-            lines.append(f'        +{prop.datatype_name()} {prop.symbol}')
-        lines.append('    }')
-    else:
-        lines.append(f'    class {node.symbol}["{label}"]')
-    return '\n'.join(lines) + '\n'
-
-
 def longtable(spec, header, rows):
     """
     Builds a longtable
@@ -263,17 +79,21 @@ def longtable(spec, header, rows):
     return lines
 
 
-def figure(image, caption):
+def figure(image, caption, width=1.0, height=0.8, placement='htbp'):
     """
     Builds a figure environment
 
     :param image:
     :param caption:
+    :param width: maximum width as a fraction of the line width
+    :param height: maximum height as a fraction of the text height
+    :param placement: LaTeX float placement
     :return:
     """
-    return [r'\begin{figure}[H]',
+    return [rf'\begin{{figure}}[{placement}]',
             r'  \centering',
-            rf'  \includegraphics[width=\linewidth]{{{image}}}',
+            (rf'  \includegraphics[width={width}\linewidth,'
+             rf'height={height}\textheight,keepaspectratio]{{{image}}}'),
             rf'  \caption{{{caption}}}',
             r'\end{figure}']
 
@@ -301,7 +121,6 @@ def preamble(title):
         r'\usepackage{xcolor}',
         r'\usepackage{listings}',
         r'\usepackage{enumitem}',
-        r'\usepackage{float}',
         '',
         r'\lstdefinestyle{mermaid}{',
         r'    basicstyle=\ttfamily\footnotesize,',
@@ -396,14 +215,15 @@ def class_section(node, data_props, image, labels, classes):
              rf'\item[Direct superclasses] {parents}',
              rf'\item[Comment] {latex_escape(comment) if comment else "---"}',
              r'\end{description}']
-    lines.extend(figure(image, f'Mermaid class diagram for {name}'))
+    lines.extend(figure(image, f'Mermaid class diagram for {name}',
+                        width=0.9, height=0.65))
 
     obj = sorted([p for p in node.properties.values() if not p.is_datatype()],
                  key=lambda p: str(p.uriref))
     lines.append(r'\paragraph{Object properties}')
     if obj:
         rows = [f'{latex_escape(p.get_name(labels))} & '
-                f'{range_names(p, classes, labels)} & '
+                f'{latex_escape(range_names(p, classes, labels))} & '
                 f'{"yes" if p.functional else "no"} \\\\'
                 for p in obj]
         lines.extend(longtable('@{}p{4cm}p{7cm}p{2cm}@{}',
@@ -447,9 +267,9 @@ def object_properties_section(props, graph, classes, labels):
         rows.append(' & '.join([
             latex_escape(prop.get_name(labels)),
             latex_url(prop.uriref),
-            term_list(graph, prop.uriref, RDFS.domain, classes, labels),
-            term_list(graph, prop.uriref, RDFS.range, classes, labels),
-            property_characteristics(prop),
+            latex_escape(term_list(graph, prop.uriref, RDFS.domain, classes, labels)),
+            latex_escape(term_list(graph, prop.uriref, RDFS.range, classes, labels)),
+            latex_escape(property_characteristics(prop)),
             latex_escape(prop.attributes.get(RDFS.comment) or '---'),
         ]) + r' \\')
 
@@ -480,9 +300,9 @@ def data_properties_section(props, graph, classes, labels):
         rows.append(' & '.join([
             latex_escape(prop.get_name(labels)),
             latex_url(prop.uriref),
-            term_list(graph, prop.uriref, RDFS.domain, classes, labels),
-            term_list(graph, prop.uriref, RDFS.range, classes, labels),
-            property_characteristics(prop),
+            latex_escape(term_list(graph, prop.uriref, RDFS.domain, classes, labels)),
+            latex_escape(term_list(graph, prop.uriref, RDFS.range, classes, labels)),
+            latex_escape(property_characteristics(prop)),
             latex_escape(prop.attributes.get(RDFS.comment) or '---'),
         ]) + r' \\')
 
@@ -505,7 +325,7 @@ def appendix(sources):
     :return:
     """
     lines = [r'\appendix', r'\section{Mermaid sources}']
-    for title, source in sources:
+    for _, title, source in sources:
         lines.append(rf'\subsection*{{{latex_escape(title)}}}')
         lines.extend([r'\begin{lstlisting}', source.rstrip('\n'), r'\end{lstlisting}'])
     return lines
@@ -558,75 +378,51 @@ def main(argv=None):
 
     print(f'OWL2LATEX: translating {args.input} to LaTeX ...')
 
-    classes, order, children = build_hierarchy(g)
+    document = build_document(g, args.input, args.labels,
+                              args.topclass, args.direct_only)
 
-    if not classes:
+    if not document.classes:
         raise SystemExit('OWL2LATEX: no classes found in the ontology')
 
-    selected = selected_classes(classes, order, children, args.labels, args.topclass)
-
-    if not selected:
+    if not document.order:
         print('OWL2LATEX: Top class does not exists')
         return
 
-    selected_order = [c for c in order if c.uriref in selected]
-    assign_symbols(selected_order, args.labels, mermaid_symbol)
-    symbols = {c.uriref: c.symbol for c in selected_order}
-
-    class_data = {}
-    all_data = []
-    for c in selected_order:
-        data = applicable_data_properties(c, args.direct_only)
-        class_data[c.uriref] = data
-        all_data.extend(p for p, _ in data)
-    assign_symbols(all_data, args.labels, mermaid_symbol)
-
-    object_props = collect_properties(g, OWL.ObjectProperty)
-    data_props = collect_properties(g, OWL.DatatypeProperty)
-    if args.topclass is not None:
-        object_props = filter_properties(object_props, selected_order, g)
-        data_props = filter_properties(data_props, selected_order, g)
-
-    sources = [('Class hierarchy',
-                hierarchy_diagram(selected_order, children, args.labels, symbols))]
-    for i, c in enumerate(selected_order, start=1):
-        sources.append((f'Class {c.get_name(args.labels)}',
-                        class_diagram(c, class_data[c.uriref], args.labels)))
-
     figures.mkdir(parents=True, exist_ok=True)
     images = {}
-    for i, (_, source) in enumerate(sources):
-        name = 'hierarchy' if i == 0 else f'class_{i:04d}'
-        mmd = figures / f'{name}.mmd'
+    for key, _, source in document.sources:
+        mmd = figures / f'{key}.mmd'
         mmd.write_text(source)
-        image = figures / f'{name}.{args.figure_format}'
+        image = figures / f'{key}.{args.figure_format}'
         render_mermaid(mmd, image)
-        images[name] = f'{figures.name}/{image.name}'
+        images[key] = f'{figures.name}/{image.name}'
 
-    onto = g.value(predicate=RDF.type, object=OWL.Ontology)
-    title = g.value(onto, RDFS.label) if onto is not None else None
-    title = str(title) if title else Path(args.input).stem
-    individuals = len(set(g.subjects(RDF.type, OWL.NamedIndividual)))
-
-    lines = preamble(title)
-    lines.extend(information_section(onto, args.input, len(selected_order),
-                                     len(object_props), len(data_props), individuals))
+    lines = preamble(document.title)
+    lines.extend(information_section(document.ontology_uri, args.input,
+                                     len(document.order),
+                                     len(document.object_properties),
+                                     len(document.data_properties),
+                                     document.individuals))
     lines.append(r'\section{Class hierarchy}')
-    lines.extend(figure(images['hierarchy'], 'Class hierarchy'))
+    lines.extend(figure(images['hierarchy'], 'Class hierarchy',
+                        height=0.8, placement='p'))
     lines.extend(longtable(
         '@{}p{2.8cm}p{2.8cm}p{4.8cm}p{1.8cm}p{1.8cm}@{}',
         [r'\textbf{Class}', r'\textbf{Label}', r'\textbf{Superclasses}',
          r'\textbf{Object props}', r'\textbf{Data props}'],
-        class_summary_rows(selected_order, class_data, args.labels)))
+        class_summary_rows(document.order, document.class_data, args.labels)))
 
     lines.append(r'\section{Classes}')
-    for i, c in enumerate(selected_order, start=1):
-        lines.extend(class_section(c, class_data[c.uriref], images[f'class_{i:04d}'],
-                                   args.labels, classes))
+    for i, c in enumerate(document.order, start=1):
+        lines.extend(class_section(c, document.class_data[c.uriref],
+                                   images[f'class_{i:04d}'],
+                                   args.labels, document.classes))
 
-    lines.extend(object_properties_section(object_props, g, classes, args.labels))
-    lines.extend(data_properties_section(data_props, g, classes, args.labels))
-    lines.extend(appendix(sources))
+    lines.extend(object_properties_section(document.object_properties, g,
+                                           document.classes, args.labels))
+    lines.extend(data_properties_section(document.data_properties, g,
+                                         document.classes, args.labels))
+    lines.extend(appendix(document.sources))
     lines.append(r'\end{document}')
 
     with open(texfile, 'w') as f:

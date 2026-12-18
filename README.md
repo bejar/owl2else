@@ -10,6 +10,8 @@ Utilities to transform ontology OWL 2 files to other formats.
 - `owl2mermaid` transforms OWL 2 ontologies to a Mermaid class diagram
 - `owl2latex` transforms OWL 2 ontologies to a LaTeX document with the class
   hierarchy graph, classes, object properties and data properties
+- `owl2odt` transforms OWL 2 ontologies to an OpenDocument Text document
+  (`.odt`) with the same structure, openable in LibreOffice Writer
 
 ## Documentation
 
@@ -22,9 +24,9 @@ with a LaTeX version in [docs/owl2else.tex](docs/owl2else.tex).
 pip install .
 ```
 
-This installs the `owl2clips`, `owl2plot`, `owl2rdflib`, `owl2mermaid` and
-`owl2latex` commands. The scripts in `bin/` are kept as wrappers for running
-the tools from a source checkout.
+This installs the `owl2clips`, `owl2plot`, `owl2rdflib`, `owl2mermaid`,
+`owl2latex` and `owl2odt` commands. The scripts in `bin/` are kept as
+wrappers for running the tools from a source checkout.
 
 ## Usage
 
@@ -37,14 +39,15 @@ owl2plot    --input ontology.ttl --format turtle --output ontology.pdf
 owl2rdflib  --input ontology.ttl --format turtle
 owl2mermaid --input ontology.ttl --format turtle --output ontology.mmd
 owl2latex   --input ontology.ttl --format turtle --output ontology.tex
+owl2odt     --input ontology.ttl --format turtle --output ontology.odt
 ```
 
 Common options:
 
 - `--output FILE`: output file (defaults to the input name)
 - `--labels`: use `rdfs:label` values instead of local names
-- `--topclass CLASS` (`owl2plot`, `owl2mermaid`, `owl2latex`): plot only the
-  given class and its descendants
+- `--topclass CLASS` (`owl2plot`, `owl2mermaid`, `owl2latex`, `owl2odt`):
+  plot only the given class and its descendants
 - `--gformat {pdf,png,jpg,svg}` and `--dot` (`owl2plot`): output format and
   whether to keep the generated DOT file
 - `--namespace URI` (`owl2rdflib`): namespace to use when the ontology has no
@@ -52,17 +55,19 @@ Common options:
 - `--figure-format {pdf,png}`, `--direct-only` and `--compile` (`owl2latex`):
   Mermaid figure format, only data properties declared in each class, and
   compile the generated document with `latexmk`
+- `--direct-only` (`owl2odt`): only data properties declared in each class
 
 `owl2mermaid` always writes the Mermaid source (`.mmd`). With
 `--gformat png|svg` (or an output ending in `.png`/`.svg`) it also renders
-the diagram. `owl2latex` renders its Mermaid figures as part of the document
-generation. Both use the `mermaidx` Python package
-(`pip install .[mermaid]`), which must be installed separately.
+the diagram. `owl2latex` and `owl2odt` render their Mermaid figures as part
+of the document generation. They use the `mermaidx` Python package
+(`pip install .[mermaid]`), and `owl2odt` also needs `odfpy`
+(`pip install .[odt]`); both must be installed separately.
 
 ## Development
 
 Install the runtime dependencies (`rdflib`, `graphviz`), `mermaidx` for
-diagram rendering, and pytest, then run:
+diagram rendering, `odfpy` for ODT output, and pytest, then run:
 
 ```
 pytest

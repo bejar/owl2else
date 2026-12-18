@@ -1,0 +1,8 @@
+#!/usr/bin/env python3
+"""
+Compatibility wrapper for the owl2odt entry point.
+"""
+from owl2conv.cli.owl2odt import main
+
+if __name__ == '__main__':
+    main()
