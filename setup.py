@@ -23,7 +23,7 @@ with open("README.md", "r") as fh:
 
 setuptools.setup(
     name="owl2else",
-    version="1.0.0",
+    version="1.1.0",
     author="Javier Bejar",
     author_email="bejar@cs.upc.edu",
     description="Utilities to transform ontology OWL2 files to other formats",
@@ -37,6 +37,7 @@ setuptools.setup(
             'owl2plot = owl2conv.cli.owl2plot:main',
             'owl2rdflib = owl2conv.cli.owl2rdflib:main',
             'owl2mermaid = owl2conv.cli.owl2mermaid:main',
+            'owl2latex = owl2conv.cli.owl2latex:main',
         ],
     },
     install_requires=['rdflib', 'graphviz'],
