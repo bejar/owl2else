@@ -216,7 +216,7 @@ def class_section(node, data_props, image, labels, classes):
              rf'\item[Comment] {latex_escape(comment) if comment else "---"}',
              r'\end{description}']
     lines.extend(figure(image, f'Mermaid class diagram for {name}',
-                        width=0.9, height=0.65))
+                        width=0.6, height=0.4))
 
     obj = sorted([p for p in node.properties.values() if not p.is_datatype()],
                  key=lambda p: str(p.uriref))
