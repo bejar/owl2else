@@ -128,7 +128,7 @@ def test_figures_fit_page(tmp_path, monkeypatch):
     text = (tmp_path / 'mi.tex').read_text()
     assert (r'\includegraphics[width=1.0\linewidth,height=0.8\textheight,keepaspectratio]'
             in text)
-    assert (r'\includegraphics[width=0.9\linewidth,height=0.65\textheight,keepaspectratio]'
+    assert (r'\includegraphics[width=0.6\linewidth,height=0.4\textheight,keepaspectratio]'
             in text)
     assert r'\begin{figure}[p]' in text
     assert r'\begin{figure}[htbp]' in text

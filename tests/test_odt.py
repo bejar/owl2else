@@ -2,6 +2,7 @@ import base64
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 import zipfile
 
 import pytest
@@ -98,6 +99,28 @@ def test_main_generates_odt(tmp_path, monkeypatch):
 
     assert len(rendered) == 5  # hierarchy + four classes
     assert all(options.get('width') == 1600 for _, options in rendered)
+
+
+def test_images_are_inline_and_small(tmp_path, monkeypatch):
+    fake_renderer(monkeypatch)
+    src = tmp_path / 'mi.ttl'
+    src.write_text(MI)
+    out = tmp_path / 'mi.odt'
+
+    owl2odt.main(['--input', str(src), '--format', 'turtle', '--output', str(out)])
+
+    root = ET.fromstring(content_xml(out))
+    draw = '{urn:oasis:names:tc:opendocument:xmlns:drawing:1.0}'
+    svg = '{urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0}'
+    text = '{urn:oasis:names:tc:opendocument:xmlns:text:1.0}'
+
+    frames = root.findall(f'.//{draw}frame')
+    assert len(frames) == 5
+    assert all(frame.get(f'{text}anchor-type') == 'as-char' for frame in frames)
+
+    widths = [frame.get(f'{svg}width') for frame in frames]
+    assert widths.count('7.50cm') == 4
+    assert '17.00cm' in widths
 
 
 def test_topclass_selection():

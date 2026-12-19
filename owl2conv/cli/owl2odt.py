@@ -38,6 +38,8 @@ from owl2conv.mermaid import render_mermaid
 
 MONOSPACE = 'Liberation Mono'
 TEXT_WIDTH_CM = 17.0
+CLASS_FIGURE_WIDTH_CM = 7.5
+CLASS_FIGURE_HEIGHT_CM = 9.0
 
 
 def paragraph_style(doc, name, size='11pt', bold=False, italic=False,
@@ -159,7 +161,7 @@ def define_styles(doc):
     paragraph_style(doc, 'Code', size='8pt', font=MONOSPACE,
                     margin_bottom='0cm', background='#f4f4f4')
     paragraph_style(doc, 'Caption', size='9pt', italic=True, align='center',
-                    margin_top='0.1cm', margin_bottom='0.4cm')
+                    margin_top='0.1cm', margin_bottom='0.6cm')
     paragraph_style(doc, 'Subheading', size='10.5pt', bold=True,
                     margin_top='0.3cm', margin_bottom='0.2cm')
     paragraph_style(doc, 'Figure', size='11pt', align='center',
@@ -287,7 +289,7 @@ def add_image(doc, path, max_width, max_height, caption=None):
 
     href = doc.addPicture(str(path))
     frame = Frame(width=f'{width:.2f}cm', height=f'{height:.2f}cm',
-                  anchortype='paragraph')
+                  anchortype='as-char')
     frame.addElement(Image(href=href))
 
     p = P(stylename='Figure')
@@ -456,7 +458,8 @@ def class_section(doc, node, document, image, labels):
     add_meta(doc, 'Direct superclasses', parents)
     add_meta(doc, 'Comment', comment if comment else '---')
 
-    add_image(doc, image, 15, 18, f'Mermaid class diagram for {node.get_name(labels)}')
+    add_image(doc, image, CLASS_FIGURE_WIDTH_CM, CLASS_FIGURE_HEIGHT_CM,
+              f'Mermaid class diagram for {node.get_name(labels)}')
 
     add_paragraph(doc, 'Object properties', stylename='Subheading')
     obj = sorted([p for p in node.properties.values() if not p.is_datatype()],
